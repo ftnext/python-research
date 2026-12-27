@@ -42,3 +42,15 @@ def test_non_slotted_dataclass_uses_instance_attributes():
             self._private = 3
 
     assert candidate.dumps(Record(1)) == b'{"x":1,"extra":2}'
+
+
+@pytest.mark.parametrize("number", [b"1e400", b"9" * 325])
+def test_overflow_is_rejected_before_duplicate_key_overwrite(number):
+    with pytest.raises(candidate.JSONDecodeError) as exc:
+        candidate.loads(b'{"a":' + number + b',"a":1}')
+    assert exc.value.msg == "number is infinity when parsed as double"
+    assert exc.value.pos == 5
+
+
+def test_finite_large_integer_can_be_overwritten():
+    assert candidate.loads(b'{"a":' + b"9" * 21 + b',"a":1}') == {"a": 1}

@@ -12,10 +12,15 @@ fn written(result: Result<(), TryReserveError>) -> PyResult<()> {
 }
 
 #[pyfunction]
-fn parse<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+fn parse<'py>(py: Python<'py>, data: &[u8], check_numbers: bool) -> PyResult<Bound<'py, PyAny>> {
+    if check_numbers {
+        return parse_iterative(py, data);
+    }
     match PythonParse::default().python_parse(py, data) {
         Ok(value) => Ok(value),
-        Err(err) if err.error_type == JsonErrorType::RecursionLimitExceeded => parse_deep(py, data),
+        Err(err) if err.error_type == JsonErrorType::RecursionLimitExceeded => {
+            parse_iterative(py, data)
+        }
         Err(err) => Err(PyValueError::new_err((
             err.error_type.to_string(),
             err.index,
@@ -32,7 +37,31 @@ fn parse_error(err: JiterError) -> PyErr {
     PyValueError::new_err((err.error_type.to_string(), err.index))
 }
 
-fn parse_deep<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+fn parse_number<'py>(
+    py: Python<'py>,
+    parser: &mut Jiter<'_>,
+    peek: Peek,
+) -> PyResult<Bound<'py, PyAny>> {
+    let index = parser.current_index();
+    let overflow = || PyValueError::new_err(("number is infinity when parsed as double", index));
+    let value = parser
+        .known_number(peek)
+        .map_err(parse_error)?
+        .into_pyobject(py)?
+        .into_any();
+    if value.is_instance_of::<PyInt>()
+        && (value.extract::<i64>().is_ok() || value.extract::<u64>().is_ok())
+    {
+        return Ok(value);
+    }
+    let number: f64 = value.extract().map_err(|_| overflow())?;
+    if !number.is_finite() {
+        return Err(overflow());
+    }
+    Ok(PyFloat::new(py, number).into_any())
+}
+
+fn parse_iterative<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyAny>> {
     let mut parser = Jiter::new(data);
     let mut stack = Vec::new();
     let mut peek = parser.peek().map_err(parse_error)?;
@@ -71,11 +100,7 @@ fn parse_deep<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyAny>> 
                 PyBool::new(py, b).to_owned().into_any()
             }
             Peek::String => PyString::new(py, parser.known_str().map_err(parse_error)?).into_any(),
-            _ if peek.is_num() => parser
-                .known_number(peek)
-                .map_err(parse_error)?
-                .into_pyobject(py)?
-                .into_any(),
+            _ if peek.is_num() => parse_number(py, &mut parser, peek)?,
             _ => {
                 return Err(PyValueError::new_err((
                     "expected value",

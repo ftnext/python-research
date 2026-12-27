@@ -2,7 +2,6 @@ import dataclasses
 import datetime as dt
 import enum
 import json
-import math
 import re
 import uuid
 
@@ -268,34 +267,6 @@ def dumps(obj, /, default=None, option=None):
         raise TypeError("Recursion limit reached") from None
 
 
-def _number(value):
-    kind = type(value)
-    if kind is int and not _INT_MIN <= value <= _INT_MAX:
-        value = float(value)
-        kind = float
-    if kind is float and not math.isfinite(value):
-        raise ValueError("number is infinity when parsed as double")
-    return value
-
-
-def _numbers(value):
-    stack = [value]
-    while stack:
-        node = stack.pop()
-        if type(node) is list:
-            items = enumerate(node)
-        elif type(node) is dict:
-            items = node.items()
-        else:
-            return _number(node)
-        for key, item in items:
-            if type(item) in (list, dict):
-                stack.append(item)
-            elif type(item) in (int, float):
-                node[key] = _number(item)
-    return value
-
-
 def loads(obj, /):
     try:
         if isinstance(obj, str):
@@ -315,17 +286,11 @@ def loads(obj, /):
     except UnicodeDecodeError:
         raise JSONDecodeError("str is not valid UTF-8: surrogates not allowed", "", 0) from None
     try:
-        value = _parse(data)
+        return _parse(data, bool(_NUMERIC_CHECK.search(data)))
     except ValueError as exc:
         message, index = exc.args
         pos = len(data[:index].decode("utf-8", errors="ignore"))
         raise JSONDecodeError(message, doc, pos) from None
-    if _NUMERIC_CHECK.search(data):
-        try:
-            value = _numbers(value)
-        except (ValueError, OverflowError):
-            raise JSONDecodeError("number is infinity when parsed as double", doc, 0) from None
-    return value
 
 
 for _obj in (Fragment, JSONDecodeError, dumps, loads):
