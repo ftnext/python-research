@@ -64,3 +64,14 @@ def test_non_native_numpy_byteorder_is_not_handled_by_default(data):
         candidate.dumps(
             value, option=candidate.OPT_SERIALIZE_NUMPY, default=lambda _: pytest.fail("default called"),
         )
+
+
+@pytest.mark.parametrize("byteorder", ["=", "S"])
+def test_structured_numpy_array_uses_default_before_byteorder_checks(byteorder):
+    np = pytest.importorskip("numpy")
+    dtype = np.dtype([("x", np.dtype(np.int32).newbyteorder(byteorder))])
+    value = np.array([(1,)], dtype=dtype)
+    option = candidate.OPT_SERIALIZE_NUMPY
+    with pytest.raises(candidate.JSONEncodeError, match=r"^Type is not JSON serializable: numpy\.ndarray$"):
+        candidate.dumps(value, option=option)
+    assert candidate.dumps(value, option=option, default=np.ndarray.tolist) == b"[[1]]"

@@ -235,7 +235,12 @@ class _Normalize:
             return str(value)
         if not option & OPT_PASSTHROUGH_DATACLASS and not isinstance(value, type) and dataclasses.is_dataclass(value):
             return self.dataclass(value, depth, defaults)
-        if self.np is not None and isinstance(value, (self.np.ndarray, self.np.generic)):
+        structured_array = (
+            self.np is not None
+            and kind is self.np.ndarray
+            and value.dtype.fields is not None
+        )
+        if self.np is not None and not structured_array and isinstance(value, (self.np.ndarray, self.np.generic)):
             if kind is self.np.ndarray and value.flags.c_contiguous and not value.dtype.isnative:
                 raise TypeError("numpy array is not native-endianness")
             try:
@@ -243,7 +248,8 @@ class _Normalize:
             except TypeError:
                 if self.default is None:
                     raise
-        name = f"Type is not JSON serializable: {kind.__name__}"
+        type_name = "numpy.ndarray" if structured_array else kind.__name__
+        name = f"Type is not JSON serializable: {type_name}"
         if self.default is None:
             raise TypeError(name)
         if defaults >= 255:
