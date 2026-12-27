@@ -157,8 +157,6 @@ class _Normalize:
         if type(value) is np.ndarray:
             if not value.flags.c_contiguous or not value.ndim:
                 raise TypeError("numpy array is not C contiguous; use ndarray.tolist() in default")
-            if not value.dtype.isnative:
-                raise TypeError("numpy array is not native-endianness")
             if value.dtype.kind not in "biufM" or value.dtype.kind == "f" and value.itemsize > 8:
                 raise TypeError("unsupported datatype in numpy array")
             if depth + value.ndim >= _MAX_DEPTH:
@@ -238,6 +236,8 @@ class _Normalize:
         if not option & OPT_PASSTHROUGH_DATACLASS and not isinstance(value, type) and dataclasses.is_dataclass(value):
             return self.dataclass(value, depth, defaults)
         if self.np is not None and isinstance(value, (self.np.ndarray, self.np.generic)):
+            if kind is self.np.ndarray and value.flags.c_contiguous and not value.dtype.isnative:
+                raise TypeError("numpy array is not native-endianness")
             try:
                 return self.numpy(value, depth)
             except TypeError:

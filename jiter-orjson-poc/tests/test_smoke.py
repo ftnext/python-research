@@ -54,3 +54,13 @@ def test_overflow_is_rejected_before_duplicate_key_overwrite(number):
 
 def test_finite_large_integer_can_be_overwritten():
     assert candidate.loads(b'{"a":' + b"9" * 21 + b',"a":1}') == {"a": 1}
+
+
+@pytest.mark.parametrize("data", [1, [1]])
+def test_non_native_numpy_byteorder_is_not_handled_by_default(data):
+    np = pytest.importorskip("numpy")
+    value = np.array(data, dtype=np.dtype(np.int32).newbyteorder("S"))
+    with pytest.raises(candidate.JSONEncodeError, match="numpy array is not native-endianness"):
+        candidate.dumps(
+            value, option=candidate.OPT_SERIALIZE_NUMPY, default=lambda _: pytest.fail("default called"),
+        )

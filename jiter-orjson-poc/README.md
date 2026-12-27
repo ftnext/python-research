@@ -13,7 +13,7 @@
 
 ## 実装の分担
 
-- **jiter 0.21.0**: 読み込みは `PythonParse` でPythonオブジェクトに変換する。jiterの既定の深さ上限（200）に達したときだけ、同じクレートの `Jiter` トークンAPIで先頭から読み直す。互換レイヤーが明示的なスタックで配列と辞書を組み立て、深さを1024に制限する。書き出しは `JsonWriter` に値・キー・区切り・エスケープ・インデントを任せる。
+- **jiter 0.21.0**: 読み込みは通常、`PythonParse` でPythonオブジェクトに変換する。jiterの既定の深さ上限（200）に達した入力と、orjsonの数値範囲の検査が必要な入力には、同じクレートの `Jiter` トークンAPIを使う。互換レイヤーが明示的なスタックで配列と辞書を組み立て、深さを1024に制限する。数値は辞書に格納する前に検査するので、同じキーで上書きされる値のオーバーフローも検出する。書き出しは `JsonWriter` に値・キー・区切り・エスケープ・インデントを任せる。
 - **互換レイヤー**: `str`、`bytes`、`bytearray`、連続した `memoryview` の受け取り、例外、整数と浮動小数点数の範囲、`OPT_*`、`default=`、`Fragment`、日時・UUID・dataclass・Enum・オプション指定時のNumPyを扱う。Python側で型ごとの規則を適用し、PyO3側で正規化済みの値をwriterに渡す。非文字列の辞書キーは変換後に同じ文字列になることがあるため、辞書でなくキーと値の列で渡す。NumPyのfloat16/float32はwriterの `write_f32` を使う。`Fragment` はorjson同様に内容をJSONとして検証せずに挿入する。
 - **名前**: 配布名は `jiter-orjson-poc`、import名は `jiter_orjson_poc`。本物のorjsonと同居できるよう `orjson` パッケージはインストールしない。関数と公開型の `__module__` のみ `orjson` に合わせる（例: `repr(Fragment(...))`）。テストランナーは別プロセスで候補モジュールを `sys.modules["orjson"]` に割り当てるだけで、テストやAPIは書き換えない。
 
