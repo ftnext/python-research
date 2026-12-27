@@ -1,3 +1,4 @@
+import dataclasses
 import json
 
 import pytest
@@ -28,3 +29,16 @@ def test_deep_mixed_parse():
     for _ in range(depth):
         value = value[0]["x"]
     assert value == 42
+
+
+def test_non_slotted_dataclass_uses_instance_attributes():
+    @dataclasses.dataclass
+    class Record:
+        x: int
+        unset: int = dataclasses.field(init=False)
+
+        def __post_init__(self):
+            self.extra = 2
+            self._private = 3
+
+    assert candidate.dumps(Record(1)) == b'{"x":1,"extra":2}'

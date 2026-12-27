@@ -181,6 +181,21 @@ class _Normalize:
             entries.sort(key=lambda entry: entry[0])
         return ([(key, self.value(value, depth + 1, defaults)) for key, value in entries], None)
 
+    def dataclass(self, value, depth, defaults):
+        if hasattr(type(value), "__slots__"):
+            items = (
+                (field.name, getattr(value, field.name))
+                for field in dataclasses.fields(value)
+                if not field.name.startswith("_")
+            )
+        else:
+            items = [
+                (key, item)
+                for key, item in vars(value).items()
+                if not key.startswith("_")
+            ]
+        return ([(key, self.value(item, depth + 1, defaults)) for key, item in items], None)
+
     def value(self, value, depth=0, defaults=0):
         if depth >= _MAX_DEPTH:
             raise TypeError("Recursion limit reached")
@@ -222,8 +237,7 @@ class _Normalize:
         if kind is uuid.UUID:
             return str(value)
         if not option & OPT_PASSTHROUGH_DATACLASS and not isinstance(value, type) and dataclasses.is_dataclass(value):
-            items = [(field.name, getattr(value, field.name)) for field in dataclasses.fields(value) if not field.name.startswith("_")]
-            return ([(key, self.value(item, depth + 1, defaults)) for key, item in items], None)
+            return self.dataclass(value, depth, defaults)
         if self.np is not None and isinstance(value, (self.np.ndarray, self.np.generic)):
             try:
                 return self.numpy(value, depth)
