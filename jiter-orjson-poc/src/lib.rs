@@ -121,12 +121,14 @@ fn load_text<'py>(module: &Bound<'py, PyModule>, text: &str) -> PyResult<Bound<'
     }
 }
 
-fn load_bytes<'py>(module: &Bound<'py, PyModule>, data: &[u8]) -> PyResult<Bound<'py, PyAny>> {
-    match std::str::from_utf8(data) {
+fn load_bytes<'py>(
+    module: &Bound<'py, PyModule>,
+    data: &Bound<'py, PyBytes>,
+) -> PyResult<Bound<'py, PyAny>> {
+    match std::str::from_utf8(data.as_bytes()) {
         Ok(text) => load_text(module, text),
         Err(_) => {
-            let bytes = PyBytes::new(module.py(), data);
-            let context = PyString::from_encoded_object(bytes.as_any(), Some(c"utf-8"), None).err();
+            let context = PyString::from_encoded_object(data.as_any(), Some(c"utf-8"), None).err();
             Err(decode_error(module, INVALID_UTF8, "", 0, context))
         }
     }
@@ -147,10 +149,15 @@ fn loads<'py>(
         };
     }
     if let Ok(obj) = obj.cast_exact::<PyBytes>() {
-        return load_bytes(module, obj.as_bytes());
+        return load_bytes(module, obj);
     }
     if let Ok(obj) = obj.cast_exact::<PyByteArray>() {
-        return load_bytes(module, &obj.to_vec());
+        let data = module
+            .py()
+            .get_type::<PyBytes>()
+            .call1((obj,))?
+            .cast_into::<PyBytes>()?;
+        return load_bytes(module, &data);
     }
     if let Ok(obj) = obj.cast_exact::<PyMemoryView>() {
         if !obj.getattr("c_contiguous")?.is_truthy()? {
@@ -163,7 +170,7 @@ fn loads<'py>(
             ));
         }
         let data = obj.call_method0("tobytes")?.cast_into::<PyBytes>()?;
-        return load_bytes(module, data.as_bytes());
+        return load_bytes(module, &data);
     }
     Err(decode_error(
         module,

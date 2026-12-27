@@ -92,7 +92,10 @@ def test_loads_exact_buffer_types_and_string_subclass():
         candidate.loads(released)
 
 
-@pytest.mark.parametrize(("value", "context"), [(b"\xff", UnicodeDecodeError), ("\ud800", UnicodeEncodeError)])
+@pytest.mark.parametrize(
+    ("value", "context"),
+    [(b"\xff", UnicodeDecodeError), (bytearray(b"\xff"), UnicodeDecodeError), ("\ud800", UnicodeEncodeError)],
+)
 def test_loads_invalid_utf8(value, context):
     with pytest.raises(candidate.JSONDecodeError, match="surrogates not allowed") as exc:
         candidate.loads(value)
