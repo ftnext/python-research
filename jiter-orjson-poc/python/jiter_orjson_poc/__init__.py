@@ -1,11 +1,9 @@
 import dataclasses
 import datetime as dt
 import enum
-import json
-import re
 import uuid
 
-from ._native import parse as _parse
+from ._native import JSONDecodeError, JSONEncodeError, loads
 from ._native import render as _render
 from ._native import serialize as _serialize
 
@@ -35,13 +33,6 @@ __all__ = [
 ]
 
 
-class JSONDecodeError(json.JSONDecodeError):
-    pass
-
-
-JSONEncodeError = TypeError
-
-
 class Fragment:
     __slots__ = ("_value",)
 
@@ -59,7 +50,6 @@ _DATETIME_TYPES = (dt.datetime, dt.date, dt.time)
 _INT_MIN = -(1 << 63)
 _INT_MAX = (1 << 64) - 1
 _MAX_DEPTH = 255
-_NUMERIC_CHECK = re.compile(rb"[0-9]{19}|[eE][+-]?[0-9]{3}")
 _FROZENDICT = getattr(__import__("builtins"), "frozendict", None)
 _EMPTY_OBJECT = ([], None)
 _SUBNANOSECOND_UNITS = {"ps": "picoseconds", "fs": "femtoseconds", "as": "attoseconds"}
@@ -273,32 +263,6 @@ def dumps(obj, /, default=None, option=None):
         raise TypeError("Recursion limit reached") from None
 
 
-def loads(obj, /):
-    try:
-        if isinstance(obj, str):
-            data = str.encode(obj, "utf-8")
-        elif type(obj) in (bytes, bytearray, memoryview):
-            if type(obj) is memoryview and not obj.c_contiguous:
-                raise JSONDecodeError("Input type memoryview must be a C contiguous buffer", "", 0)
-            data = bytes(obj)
-        else:
-            raise JSONDecodeError("Input must be bytes, bytearray, memoryview, or str", "", 0)
-    except UnicodeEncodeError:
-        raise JSONDecodeError("str is not valid UTF-8: surrogates not allowed", "", 0) from None
-    if not data:
-        raise JSONDecodeError("Input is a zero-length, empty document", "", 0)
-    try:
-        doc = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise JSONDecodeError("str is not valid UTF-8: surrogates not allowed", "", 0) from None
-    try:
-        return _parse(data, bool(_NUMERIC_CHECK.search(data)))
-    except ValueError as exc:
-        message, index = exc.args
-        pos = len(data[:index].decode("utf-8", errors="ignore"))
-        raise JSONDecodeError(message, doc, pos) from None
-
-
-for _obj in (Fragment, JSONDecodeError, dumps, loads):
+for _obj in (Fragment, dumps):
     _obj.__module__ = "orjson"
 del _obj

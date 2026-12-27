@@ -1,9 +1,12 @@
 use std::{borrow::Cow, collections::TryReserveError};
 
 use jiter::{Jiter, JiterError, JsonErrorType, JsonFormat, JsonWriter, Peek, PythonParse};
-use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyTypeError, PyUnicodeEncodeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyMemoryView, PyString, PyTuple,
+    PyType,
+};
 
 const MAX_PARSE_DEPTH: usize = 1024;
 const MAX_WRITE_DEPTH: usize = 255;
@@ -18,9 +21,43 @@ fn written(result: Result<(), TryReserveError>) -> PyResult<()> {
     result.map_err(|_| PyMemoryError::new_err("Unable to allocate JSON output"))
 }
 
-#[pyfunction]
-fn parse<'py>(py: Python<'py>, data: &[u8], check_numbers: bool) -> PyResult<Bound<'py, PyAny>> {
-    if check_numbers {
+fn needs_number_check(data: &[u8]) -> bool {
+    let mut index = 0;
+    let mut digits = 0;
+    while let Some(&byte) = data.get(index) {
+        index += 1;
+        if byte.is_ascii_digit() {
+            digits += 1;
+            if digits == 19 {
+                return true;
+            }
+            continue;
+        }
+        digits = 0;
+        if byte == b'"' {
+            while let Some(&byte) = data.get(index) {
+                index += 1;
+                match byte {
+                    b'"' => break,
+                    b'\\' => index += 1,
+                    _ => {}
+                }
+            }
+        } else if matches!(byte, b'e' | b'E') {
+            let start = index + usize::from(matches!(data.get(index), Some(b'+' | b'-')));
+            if data
+                .get(start..start + 3)
+                .is_some_and(|exponent| exponent.iter().all(u8::is_ascii_digit))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+    if needs_number_check(data) {
         return parse_iterative(py, data);
     }
     match PythonParse::default().python_parse(py, data) {
@@ -33,6 +70,108 @@ fn parse<'py>(py: Python<'py>, data: &[u8], check_numbers: bool) -> PyResult<Bou
             err.index,
         ))),
     }
+}
+
+const INVALID_UTF8: &str = "str is not valid UTF-8: surrogates not allowed";
+
+fn decode_error(
+    module: &Bound<'_, PyModule>,
+    msg: &str,
+    doc: &str,
+    pos: usize,
+    context: Option<PyErr>,
+) -> PyErr {
+    let err = match module
+        .getattr(pyo3::intern!(module.py(), "JSONDecodeError"))
+        .and_then(|ty| ty.call1((msg, doc, pos)))
+    {
+        Ok(value) => PyErr::from_value(value),
+        Err(err) => return err,
+    };
+    if context.is_some() {
+        err.set_context(module.py(), context);
+        err.set_cause(module.py(), None);
+    }
+    err
+}
+
+fn load_text<'py>(module: &Bound<'py, PyModule>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+    if text.is_empty() {
+        return Err(decode_error(
+            module,
+            "Input is a zero-length, empty document",
+            "",
+            0,
+            None,
+        ));
+    }
+    let py = module.py();
+    match parse(py, text.as_bytes()) {
+        Err(err) if err.is_instance_of::<PyValueError>(py) => {
+            let (msg, mut index): (Bound<'_, PyString>, usize) =
+                err.value(py).getattr("args")?.extract()?;
+            index = index.min(text.len());
+            while !text.is_char_boundary(index) {
+                index -= 1;
+            }
+            let pos = text[..index].chars().count();
+            Err(decode_error(module, msg.to_str()?, text, pos, Some(err)))
+        }
+        result => result,
+    }
+}
+
+fn load_bytes<'py>(module: &Bound<'py, PyModule>, data: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+    match std::str::from_utf8(data) {
+        Ok(text) => load_text(module, text),
+        Err(_) => {
+            let bytes = PyBytes::new(module.py(), data);
+            let context = PyString::from_encoded_object(bytes.as_any(), Some(c"utf-8"), None).err();
+            Err(decode_error(module, INVALID_UTF8, "", 0, context))
+        }
+    }
+}
+
+#[pyfunction(pass_module, signature = (obj, /))]
+fn loads<'py>(
+    module: &Bound<'py, PyModule>,
+    obj: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if let Ok(obj) = obj.cast::<PyString>() {
+        return match obj.to_str() {
+            Ok(text) => load_text(module, text),
+            Err(err) if err.is_instance_of::<PyUnicodeEncodeError>(module.py()) => {
+                Err(decode_error(module, INVALID_UTF8, "", 0, Some(err)))
+            }
+            Err(err) => Err(err),
+        };
+    }
+    if let Ok(obj) = obj.cast_exact::<PyBytes>() {
+        return load_bytes(module, obj.as_bytes());
+    }
+    if let Ok(obj) = obj.cast_exact::<PyByteArray>() {
+        return load_bytes(module, &obj.to_vec());
+    }
+    if let Ok(obj) = obj.cast_exact::<PyMemoryView>() {
+        if !obj.getattr("c_contiguous")?.is_truthy()? {
+            return Err(decode_error(
+                module,
+                "Input type memoryview must be a C contiguous buffer",
+                "",
+                0,
+                None,
+            ));
+        }
+        let data = obj.call_method0("tobytes")?.cast_into::<PyBytes>()?;
+        return load_bytes(module, data.as_bytes());
+    }
+    Err(decode_error(
+        module,
+        "Input must be bytes, bytearray, memoryview, or str",
+        "",
+        0,
+        None,
+    ))
 }
 
 enum Container<'py> {
@@ -442,7 +581,17 @@ fn serialize<'py>(
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(parse, m)?)?;
+    let py = m.py();
+    let base = py
+        .import("json")?
+        .getattr("JSONDecodeError")?
+        .cast_into::<PyType>()?;
+    let error = PyErr::new_type(py, c"orjson.JSONDecodeError", None, Some(&base), None)?;
+    m.add("JSONDecodeError", error)?;
+    m.add("JSONEncodeError", py.get_type::<PyTypeError>())?;
+    let loads = wrap_pyfunction!(loads, m)?;
+    loads.setattr("__module__", "orjson")?;
+    m.add_function(loads)?;
     m.add_function(wrap_pyfunction!(render, m)?)?;
     m.add_function(wrap_pyfunction!(serialize, m)?)?;
     Ok(())

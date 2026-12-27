@@ -1,4 +1,5 @@
 import dataclasses
+import inspect
 import json
 
 import pytest
@@ -61,6 +62,61 @@ def test_round_trip_and_error_type():
     assert candidate.loads(memoryview(b'{"value": 42}')) == {"value": 42}
     with pytest.raises(json.JSONDecodeError):
         candidate.loads(b"{")
+
+
+def test_native_loads_signature_and_exception_exports():
+    assert str(inspect.signature(candidate.loads)) == "(obj, /)"
+    assert candidate.loads.__module__ == candidate.JSONDecodeError.__module__ == "orjson"
+    assert candidate.JSONDecodeError.__bases__ == (json.JSONDecodeError,)
+    assert candidate.JSONEncodeError is TypeError
+
+
+def test_loads_exact_buffer_types_and_string_subclass():
+    class Text(str):
+        def encode(self, *args):
+            pytest.fail("loads should not call the subclass's encode")
+
+    class Bytes(bytes):
+        pass
+
+    assert candidate.loads(Text("[42]")) == [42]
+    assert candidate.loads(bytearray(b"[42]")) == [42]
+    assert candidate.loads(memoryview(b"[42]").cast("H")) == [42]
+    with pytest.raises(candidate.JSONDecodeError, match="C contiguous buffer"):
+        candidate.loads(memoryview(b"[42]")[::2])
+    with pytest.raises(candidate.JSONDecodeError, match="Input must be bytes"):
+        candidate.loads(Bytes(b"[42]"))
+    released = memoryview(b"[42]")
+    released.release()
+    with pytest.raises(ValueError, match="released memoryview"):
+        candidate.loads(released)
+
+
+@pytest.mark.parametrize(("value", "context"), [(b"\xff", UnicodeDecodeError), ("\ud800", UnicodeEncodeError)])
+def test_loads_invalid_utf8(value, context):
+    with pytest.raises(candidate.JSONDecodeError, match="surrogates not allowed") as exc:
+        candidate.loads(value)
+    error = exc.value
+    assert (error.doc, error.pos, error.lineno, error.colno) == ("", 0, 1, 1)
+    assert type(error.__context__) is context
+    assert error.__cause__ is None
+    assert error.__suppress_context__
+
+
+def test_loads_error_position_after_multibyte_and_escaped_strings():
+    doc = json.dumps({"東京": 'quoted"123456789012345678901\\ e400'}, ensure_ascii=False)
+    assert candidate.loads(doc)["東京"] == 'quoted"123456789012345678901\\ e400'
+    doc = doc[:-1] + ',\n"重複":1E+400,"重複":1}'
+    with pytest.raises(candidate.JSONDecodeError) as exc:
+        candidate.loads(doc)
+    error = exc.value
+    pos = doc.index("1E+400")
+    assert (error.msg, error.doc, error.pos, error.lineno, error.colno) == (
+        "number is infinity when parsed as double", doc, pos, 2, 6,
+    )
+    assert error.__context__.args == (error.msg, len(doc[:pos].encode()))
+    assert error.__cause__ is None
+    assert error.__suppress_context__
 
 
 def test_fragment_and_default():
