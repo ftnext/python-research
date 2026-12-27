@@ -13,6 +13,50 @@ def test_options_and_duplicate_keys():
     )
 
 
+def test_basic_types_bypass_python_normalization(monkeypatch):
+    class Text(str):
+        def __str__(self):
+            return "override"
+
+    class Integer(int):
+        def __int__(self):
+            return 0
+
+    class List(list):
+        def __iter__(self):
+            return iter(())
+
+    class Dict(dict):
+        def items(self):
+            return ()
+
+    def unexpected(*args):
+        pytest.fail("basic types should not enter Python normalization")
+
+    monkeypatch.setattr(candidate._Normalize, "value", unexpected)
+    monkeypatch.setattr(candidate, "_key", unexpected)
+    option = candidate.OPT_NON_STR_KEYS | candidate.OPT_SORT_KEYS | candidate.OPT_STRICT_INTEGER
+    value = Dict({2.5: None, Text("2.5"): False, Integer(2**63): List([Integer(7), Text("text"), (True, 1.5)])})
+    assert candidate.dumps(value, option=option) == (
+        b'{"2.5":null,"2.5":false,"9223372036854775808":[7,"text",[true,1.5]]}'
+    )
+    with pytest.raises(TypeError, match="Integer exceeds 53-bit range"):
+        candidate.dumps(Integer(2**53), option=option)
+    with pytest.raises(TypeError, match="Integer exceeds 64-bit range"):
+        candidate.dumps(2**64)
+
+
+def test_passthrough_subclass_in_nested_container():
+    class List(list):
+        pass
+
+    value = List([1])
+    assert candidate.dumps([value], default=lambda item: item is value) == b"[[1]]"
+    assert candidate.dumps(
+        [value], default=lambda item: item is value, option=candidate.OPT_PASSTHROUGH_SUBCLASS,
+    ) == b"[true]"
+
+
 def test_round_trip_and_error_type():
     assert candidate.loads(memoryview(b'{"value": 42}')) == {"value": 42}
     with pytest.raises(json.JSONDecodeError):

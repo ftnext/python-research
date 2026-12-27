@@ -7,6 +7,7 @@ import uuid
 
 from ._native import parse as _parse
 from ._native import render as _render
+from ._native import serialize as _serialize
 
 __version__ = "0.1.0"
 
@@ -267,8 +268,7 @@ def dumps(obj, /, default=None, option=None):
     if type(option) is not int or not 0 <= option < 4096:
         raise TypeError("Invalid opts")
     try:
-        value = _Normalize(option, default).value(obj)
-        return _render(value, bool(option & OPT_INDENT_2), bool(option & OPT_APPEND_NEWLINE))
+        return _serialize(obj, option, _Normalize(option, default).value, _key, enum.Enum)
     except RecursionError:
         raise TypeError("Recursion limit reached") from None
 
