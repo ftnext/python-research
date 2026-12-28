@@ -1,0 +1,14 @@
+[package]
+name = "jiter-orjson-poc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+jiter = { version = "=0.21.0", features = ["python"] }
+pyo3 = { version = "=0.30.1", features = ["extension-module"] }
